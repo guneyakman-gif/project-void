@@ -1,0 +1,369 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROJECT VOID</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#080a12;color:#eee;font-family:monospace;overflow:hidden}
+canvas{display:block;width:100vw;height:100vh}
+#hud{position:fixed;top:18px;left:20px;pointer-events:none}
+#title{font-size:22px;letter-spacing:5px;color:#8deaff}
+#health{margin-top:12px;color:#ff6c82;font-size:18px}
+#hint{position:fixed;bottom:20px;width:100%;text-align:center;color:#aaa;font-size:13px;pointer-events:none}
+#overlay{position:fixed;inset:0;display:grid;place-items:center;background:#080a12}
+.panel{text-align:center;padding:20px}
+.panel h1{font-size:clamp(38px,8vw,76px);letter-spacing:12px;color:#8deaff;text-shadow:0 0 30px #237b9d}
+.panel p{color:#aaa;line-height:2}
+button{background:transparent;border:1px solid #8deaff;color:#8deaff;padding:15px 35px;font:inherit;cursor:pointer}
+button:hover{background:#8deaff;color:#080a12}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+<div id="title">PROJECT VOID</div>
+<div id="health">♥ ♥ ♥</div>
+</div>
+<div id="hint">A / D: MOVE &nbsp; SPACE: JUMP &nbsp; J: ATTACK</div>
+<div id="overlay">
+<div class="panel">
+<h1>VOID</h1>
+<p>A world lost beneath the darkness.<br>Something is waiting below.</p>
+<button id="start">ENTER THE VOID</button>
+</div>
+</div>
+
+<script>
+"use strict";
+
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+const healthDisplay=document.getElementById("health");
+const overlay=document.getElementById("overlay");
+const startButton=document.getElementById("start");
+
+const VIEW={w:0,h:0};
+const WORLD_WIDTH=3600;
+const FLOOR_Y=470;
+
+let started=false;
+let camera=0;
+let keys={};
+let platforms=[];
+let enemies=[];
+let lastTime=0;
+
+const player={
+ x:100,y:100,w:24,h:38,
+ vx:0,vy:0,hp:3,
+ ground:false,
+ attack:0,
+ attackCooldown:0,
+ invincible:0,
+ facing:1,
+ respawnX:100
+};
+
+function resize(){
+ const dpr=Math.min(window.devicePixelRatio||1,2);
+ VIEW.w=window.innerWidth;
+ VIEW.h=window.innerHeight;
+ canvas.width=Math.round(VIEW.w*dpr);
+ canvas.height=Math.round(VIEW.h*dpr);
+ ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+window.addEventListener("resize",resize);
+resize();
+
+function buildWorld(){
+ platforms=[
+ {x:0,y:FLOOR_Y,w:WORLD_WIDTH,h:100}
+ ];
+ enemies=[];
+
+ for(let x=300;x<WORLD_WIDTH-200;x+=230){
+  const y=360+Math.sin(x*.01)*65;
+  platforms.push({
+   x,y,
+   w:120+Math.random()*90,
+   h:18
+  });
+
+  if((x-300)%460===0){
+   enemies.push({
+    x:x+40,y:y-30,
+    startX:x+40,
+    w:25,h:30,
+    hp:2,alive:true,
+    speed:.8,
+    dir:1
+   });
+  }
+ }
+}
+
+function resetGame(){
+ player.x=100;
+ player.y=100;
+ player.vx=0;
+ player.vy=0;
+ player.hp=3;
+ player.facing=1;
+ player.ground=false;
+ player.attack=0;
+ player.attackCooldown=0;
+ player.invincible=0;
+ camera=0;
+
+ for(const e of enemies){
+  e.x=e.startX;
+  e.hp=2;
+  e.alive=true;
+ }
+
+ updateHealth();
+}
+
+function updateHealth(){
+ healthDisplay.textContent=
+ "♥ ".repeat(Math.max(0,player.hp))||"NO LIFE";
+}
+
+function drawBackground(){
+ ctx.fillStyle="#0a0e1a";
+ ctx.fillRect(0,0,VIEW.w,VIEW.h);
+
+ for(let i=0;i<90;i++){
+  const x=((i*173-camera*.12)%(VIEW.w+50)+VIEW.w+50)%(VIEW.w+50);
+  const y=(i*97)%VIEW.h;
+  ctx.fillStyle=i%3?"#283d57":"#80c8dd";
+  ctx.fillRect(x,y,2,2);
+ }
+
+ ctx.fillStyle="#111c2b";
+ for(let i=0;i<8;i++){
+  const x=i*550-camera*.35;
+  ctx.beginPath();
+  ctx.moveTo(x,VIEW.h);
+  ctx.lineTo(x+220,180);
+  ctx.lineTo(x+430,VIEW.h);
+  ctx.fill();
+ }
+}
+
+function rect(x,y,w,h,color){
+ ctx.fillStyle=color;
+ ctx.fillRect(Math.round(x),Math.round(y),w,h);
+}
+
+function drawPlayer(){
+ const x=player.x-camera;
+ if(player.invincible>0&&Math.floor(player.invincible/6)%2===0)return;
+
+ ctx.save();
+ if(player.facing<0){
+  ctx.translate(x*2+player.w,0);
+  ctx.scale(-1,1);
+  const px=x;
+  rect(px+5,player.y+9,14,27,"#d7e4e8");
+  rect(px+3,player.y,18,15,"#b8dce7");
+  rect(px+7,player.y+5,3,3,"#14202d");
+  rect(px+15,player.y+5,3,3,"#14202d");
+  rect(px+2,player.y+34,8,5,"#6a91a5");
+  rect(px+15,player.y+34,8,5,"#6a91a5");
+ }else{
+  rect(x+5,player.y+9,14,27,"#d7e4e8");
+  rect(x+3,player.y,18,15,"#b8dce7");
+  rect(x+7,player.y+5,3,3,"#14202d");
+  rect(x+15,player.y+5,3,3,"#14202d");
+  rect(x+2,player.y+34,8,5,"#6a91a5");
+  rect(x+15,player.y+34,8,5,"#6a91a5");
+ }
+ ctx.restore();
+
+ if(player.attack>0){
+  ctx.strokeStyle="#8deaff";
+  ctx.lineWidth=5;
+  ctx.beginPath();
+  const cx=x+(player.facing>0?player.w:0);
+  ctx.arc(cx,player.y+20,34,
+   player.facing>0?-1.1:2.1,
+   player.facing>0?1.1:4.1);
+  ctx.stroke();
+ }
+}
+
+function draw(){
+ drawBackground();
+
+ ctx.save();
+ ctx.translate(-camera,0);
+
+ for(const p of platforms){
+  rect(p.x,p.y,p.w,p.h,"#25394c");
+  rect(p.x,p.y,p.w,4,"#54758b");
+ }
+
+ for(const e of enemies){
+  if(!e.alive)continue;
+  rect(e.x,e.y,e.w,e.h,"#743c65");
+  rect(e.x+5,e.y+8,5,4,"#ff91be");
+  rect(e.x+16,e.y+8,5,4,"#ff91be");
+ }
+
+ ctx.restore();
+ drawPlayer();
+}
+
+function overlaps(a,b){
+ return a.x<b.x+b.w&&
+ a.x+a.w>b.x&&
+ a.y<b.y+b.h&&
+ a.y+a.h>b.y;
+}
+
+function damagePlayer(){
+ if(player.invincible>0)return;
+
+ player.hp--;
+ player.invincible=90;
+ player.vy=-5;
+ updateHealth();
+
+ if(player.hp<=0){
+  started=false;
+  overlay.style.display="grid";
+  document.querySelector(".panel h1").textContent="FALLEN";
+  document.querySelector(".panel p").textContent="The void remains. Try again.";
+  startButton.textContent="TRY AGAIN";
+ }
+}
+
+function update(dt){
+ if(!started)return;
+
+ const step=Math.min(dt/16.67,2);
+
+ const left=keys.a||keys.ArrowLeft;
+ const right=keys.d||keys.ArrowRight;
+
+ player.vx=left?-4:right?4:0;
+
+ if(player.vx!==0)player.facing=player.vx>0?1:-1;
+
+ if((keys[" "]||keys.w||keys.ArrowUp)&&player.ground){
+  player.vy=-12;
+  player.ground=false;
+ }
+
+ player.vy=Math.min(player.vy+.55*step,14);
+ const oldY=player.y;
+
+ player.x+=player.vx*step;
+ player.x=Math.max(0,Math.min(WORLD_WIDTH-player.w,player.x));
+
+ player.y+=player.vy*step;
+ player.ground=false;
+
+ if(player.vy>=0){
+  for(const p of platforms){
+   const horizontal=
+    player.x+player.w>p.x&&player.x<p.x+p.w;
+   const crossed=
+    oldY+player.h<=p.y&&player.y+player.h>=p.y;
+
+   if(horizontal&&crossed){
+    player.y=p.y-player.h;
+    player.vy=0;
+    player.ground=true;
+   }
+  }
+ }
+
+ if(player.y>VIEW.h+150){
+  player.x=100;
+  player.y=100;
+  player.vx=0;
+  player.vy=0;
+  damagePlayer();
+ }
+
+ if(player.invincible>0)player.invincible-=step;
+ if(player.attack>0)player.attack-=step;
+ if(player.attackCooldown>0)player.attackCooldown-=step;
+
+ for(const e of enemies){
+  if(!e.alive)continue;
+
+  const distance=player.x-e.x;
+
+  if(Math.abs(distance)<260){
+   e.x+=Math.sign(distance)*e.speed*step;
+  }
+
+  const attackBox={
+   x:player.facing>0?player.x+player.w:player.x-48,
+   y:player.y+5,
+   w:48,h:35
+  };
+
+  const enemyBox={x:e.x,y:e.y,w:e.w,h:e.h};
+
+  if(player.attack>0&&overlaps(attackBox,enemyBox)){
+   if(!e.hitByCurrentAttack){
+    e.hp--;
+    e.hitByCurrentAttack=true;
+    if(e.hp<=0)e.alive=false;
+   }
+  }
+
+  if(player.attack<=0)e.hitByCurrentAttack=false;
+
+  if(overlaps(player,enemyBox)){
+   damagePlayer();
+  }
+ }
+
+ camera=Math.max(0,Math.min(WORLD_WIDTH-VIEW.w,player.x-VIEW.w*.4));
+}
+
+function loop(time){
+ const dt=lastTime?time-lastTime:16.67;
+ lastTime=time;
+ update(dt);
+ draw();
+ requestAnimationFrame(loop);
+}
+
+addEventListener("keydown",e=>{
+ keys[e.key]=true;
+
+ if([" ","ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.key)){
+  e.preventDefault();
+ }
+
+ if(e.key.toLowerCase()==="j"&&started&&player.attackCooldown<=0){
+  player.attack=14;
+  player.attackCooldown=25;
+  for(const enemy of enemies)enemy.hitByCurrentAttack=false;
+ }
+});
+
+addEventListener("keyup",e=>{
+ keys[e.key]=false;
+});
+
+startButton.addEventListener("click",()=>{
+ resetGame();
+ started=true;
+ overlay.style.display="none";
+});
+
+buildWorld();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
